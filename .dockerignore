@@ -1,0 +1,22 @@
+# Ignore large data and zip files
+data/
+creditcardfraud.zip
+
+# Ignore virtual environments and cache
+venv/
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Ignore git and ide configuration
+.git/
+.github/
+.gitignore
+.vscode/
+
+# Ignore notebooks and scratch files
+notebooks/
+scratch/
+tests/
