@@ -10,7 +10,8 @@ import {
   ChevronRight,
   TrendingUp,
   Percent,
-  DollarSign
+  DollarSign,
+  ShieldAlert
 } from 'lucide-react';
 import { 
   PieChart, 
@@ -118,17 +119,18 @@ export default function BatchAnalyzer() {
   const downloadReport = () => {
     if (!results || !results.predictions) return;
     
-    const headers = ['Time', 'Amount', 'Fraud_Probability', 'Risk_Level', 'Predicted_Class'];
+    const hasDesc = !!results.predictions[0]?.description;
+    const headers = hasDesc 
+      ? ['Transaction_Details', 'Time', 'Amount', 'Fraud_Probability', 'Risk_Level', 'Predicted_Class']
+      : ['Time', 'Amount', 'Fraud_Probability', 'Risk_Level', 'Predicted_Class'];
+      
     const csvRows = [headers.join(',')];
     
     results.predictions.forEach(tx => {
-      csvRows.push([
-        tx.time,
-        tx.amount,
-        tx.probability,
-        tx.risk,
-        tx.class
-      ].join(','));
+      const row = hasDesc
+        ? [`"${(tx.description || '').replace(/"/g, '""')}"`, tx.time, tx.amount, tx.probability, tx.risk, tx.class]
+        : [tx.time, tx.amount, tx.probability, tx.risk, tx.class];
+      csvRows.push(row.join(','));
     });
     
     const csvString = csvRows.join('\n');
@@ -244,7 +246,7 @@ export default function BatchAnalyzer() {
           <div>
             <h3 style={{ fontSize: '1.05rem', fontWeight: 600, marginBottom: '0.5rem' }}>Dataset Ingestion</h3>
             <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '1.5rem' }}>
-              Upload any spreadsheet in CSV format. The file must contain columns for <strong>Time</strong>, <strong>Amount</strong>, and the 28 PCA-reduced features (<strong>V1 - V28</strong>).
+              Upload any spreadsheet in CSV format. The file must contain columns for <strong>Time</strong> and <strong>Amount</strong> (additional transaction metadata fields are automatically extracted).
             </p>
             
             <div style={{ display: 'flex', gap: '0.75rem' }}>
@@ -459,7 +461,7 @@ export default function BatchAnalyzer() {
                 {/* Heatmap */}
                 <div className="glass-card" style={{ height: '400px', display: 'flex', flexDirection: 'column' }}>
                   <h3 style={{ fontSize: '1rem', fontWeight: 600, marginBottom: '0.25rem' }}>Feature Correlation Heatmap</h3>
-                  <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>Time, Amount, Probability, and PCA V1-V8</span>
+                  <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>Correlation of key parameters and features</span>
                   <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                     {renderHeatmap()}
                   </div>
@@ -522,6 +524,7 @@ export default function BatchAnalyzer() {
                   <thead>
                     <tr>
                       <th>Index</th>
+                      {results.predictions[0]?.description && <th>Transaction Details</th>}
                       <th>Time Offset</th>
                       <th>Amount</th>
                       <th>Risk score</th>
@@ -532,6 +535,7 @@ export default function BatchAnalyzer() {
                     {paginatedData.map((tx, idx) => (
                       <tr key={idx}>
                         <td style={{ color: 'var(--text-muted)' }}>{(currentPage - 1) * itemsPerPage + idx + 1}</td>
+                        {tx.description && <td style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', maxWidth: '300px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={tx.description}>{tx.description}</td>}
                         <td>{tx.time.toFixed(1)}s</td>
                         <td style={{ fontWeight: 600 }}>${tx.amount.toFixed(2)}</td>
                         <td>{(tx.probability * 100).toFixed(2)}%</td>
@@ -581,6 +585,7 @@ export default function BatchAnalyzer() {
                     <thead>
                       <tr>
                         <th>Rank</th>
+                        {results.top_suspicious[0]?.description && <th>Transaction Details</th>}
                         <th>Time Offset</th>
                         <th>Amount</th>
                         <th>Risk Score</th>
@@ -591,6 +596,7 @@ export default function BatchAnalyzer() {
                       {results.top_suspicious.map((tx, idx) => (
                         <tr key={idx} style={{ backgroundColor: 'rgba(239, 68, 68, 0.03)' }}>
                           <td style={{ color: '#ef4444', fontWeight: 600 }}>#{idx + 1}</td>
+                          {tx.description && <td style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', maxWidth: '300px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={tx.description}>{tx.description}</td>}
                           <td>{tx.time.toFixed(1)}s</td>
                           <td style={{ fontWeight: 600, color: '#ef4444' }}>${tx.amount.toFixed(2)}</td>
                           <td style={{ fontWeight: 600 }}>{(tx.probability * 100).toFixed(2)}%</td>

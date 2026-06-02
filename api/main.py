@@ -112,14 +112,87 @@ async def predict_batch(file: UploadFile = File(...)):
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Invalid CSV file: {str(e)}")
         
-    required_features = ['Time'] + [f'V{i}' for i in range(1, 29)] + ['Amount']
-    missing_features = [col for col in required_features if col not in df.columns]
+    # 1. Detect Time column (case-insensitive & fuzzy matching)
+    time_candidates = ['time', 'timestamp', 'date', 'datetime', 'trans_date_trans_time', 'txn_time', 'transaction_time', 'date_time']
+    time_col = None
+    for candidate in time_candidates:
+        matches = [col for col in df.columns if col.lower() == candidate.lower()]
+        if matches:
+            time_col = matches[0]
+            break
+    if not time_col:
+        for col in df.columns:
+            if any(kw in col.lower() for kw in ['time', 'date', 'timestamp', 'epoch', 'dt']):
+                time_col = col
+                break
+    if not time_col:
+        if 'Time' in df.columns:
+            time_col = 'Time'
+        else:
+            raise HTTPException(status_code=400, detail="Could not identify a 'Time' or timestamp column in the uploaded dataset. Please ensure your dataset contains a time column.")
+
+    # 2. Detect Amount column (case-insensitive & fuzzy matching)
+    amount_candidates = ['amount', 'amt', 'price', 'val', 'value', 'charge', 'txn_amt']
+    amount_col = None
+    for candidate in amount_candidates:
+        matches = [col for col in df.columns if col.lower() == candidate.lower()]
+        if matches:
+            amount_col = matches[0]
+            break
+    if not amount_col:
+        for col in df.columns:
+            if any(kw in col.lower() for kw in ['amount', 'amt', 'price', 'charge', 'val', 'value', 'usd', 'cost', 'fee']):
+                amount_col = col
+                break
+    if not amount_col:
+        if 'Amount' in df.columns:
+            amount_col = 'Amount'
+        else:
+            raise HTTPException(status_code=400, detail="Could not identify an 'Amount' or price column in the uploaded dataset. Please ensure your dataset contains an amount column.")
+
+    # Convert Time column to numeric or relative seconds
+    time_series = df[time_col].copy()
+    if not pd.api.types.is_numeric_dtype(time_series):
+        try:
+            dt_series = pd.to_datetime(time_series, errors='coerce')
+            if dt_series.notna().sum() > 0:
+                dt_series = dt_series.fillna(dt_series.dropna().min())
+                min_dt = dt_series.min()
+                time_series = (dt_series - min_dt).dt.total_seconds()
+            else:
+                time_series = pd.to_numeric(time_series, errors='coerce').fillna(0.0)
+        except Exception:
+            time_series = pd.to_numeric(time_series, errors='coerce').fillna(0.0)
+    else:
+        time_series = pd.to_numeric(time_series, errors='coerce').fillna(0.0)
+
+    # Clean and convert Amount column to numeric (handling currency symbols and commas)
+    amount_series = df[amount_col].copy()
+    if not pd.api.types.is_numeric_dtype(amount_series):
+        try:
+            cleaned_amt = amount_series.astype(str).str.replace(r'[^\d.]', '', regex=True)
+            amount_series = pd.to_numeric(cleaned_amt, errors='coerce').fillna(0.0)
+        except Exception:
+            amount_series = pd.to_numeric(amount_series, errors='coerce').fillna(0.0)
+    else:
+        amount_series = pd.to_numeric(amount_series, errors='coerce').fillna(0.0)
+
+    # 3. Handle V1-V28 features (align and fill missing features with 0.0)
+    pca_features = [f'V{i}' for i in range(1, 29)]
+    df_model = pd.DataFrame()
+    df_model['Time'] = time_series
     
-    if missing_features:
-        raise HTTPException(status_code=400, detail=f"Missing required columns in CSV: {missing_features}")
+    for feat in pca_features:
+        matches = [col for col in df.columns if col.lower() == feat.lower()]
+        if matches:
+            df_model[feat] = pd.to_numeric(df[matches[0]], errors='coerce').fillna(0.0)
+        else:
+            df_model[feat] = 0.0
+            
+    df_model['Amount'] = amount_series
     
-    # Process and Predict
-    df_scaled = df[required_features].copy()
+    # Process and Predict using standard scaled features
+    df_scaled = df_model.copy()
     df_scaled['Time'] = scaler_time.transform(df_scaled[['Time']])
     df_scaled['Amount'] = scaler_amount.transform(df_scaled[['Amount']])
     
@@ -128,9 +201,26 @@ async def predict_batch(file: UploadFile = File(...)):
     
     # Create final UI dataset
     df_result = df.copy()
+    # Normalize Time and Amount keys in results for standard chart rendering
+    df_result['Time'] = time_series
+    df_result['Amount'] = amount_series
     df_result['Fraud_Probability'] = probs
     df_result['Predicted_Class'] = preds
     
+    # 4. Construct descriptive metadata (e.g. merchant, category, trans_num, id)
+    desc_cols = [col for col in df.columns if col not in [time_col, amount_col] and not col.startswith('V') and col.lower() not in ['class', 'predicted_class', 'fraud_probability']]
+    metadata_cols = [col for col in desc_cols if df[col].dtype == object or any(kw in col.lower() for kw in ['id', 'num', 'merchant', 'category', 'cust', 'type'])]
+    if not metadata_cols:
+        metadata_cols = [col for col in desc_cols if df[col].dtype == object]
+        
+    def make_desc(row):
+        parts = []
+        for col in metadata_cols[:4]:
+            val = row[col]
+            if pd.notna(val):
+                parts.append(f"{col}: {val}")
+        return ", ".join(parts) if parts else "N/A"
+
     # Compute Metrics
     total_txs = len(df)
     flagged_fraud = int(np.sum(preds))
@@ -162,8 +252,29 @@ async def predict_batch(file: UploadFile = File(...)):
         bin_label = f"{bin_edges[i]:.1f}-{bin_edges[i+1]:.1f}"
         prob_bins.append({"bin": bin_label, "count": int(hist[i])})
         
-    # 4. Correlation Matrix (Sampled key columns: Time, Amount, Probability, V1-V8)
-    corr_cols = ['Time', 'Amount', 'Fraud_Probability'] + [f'V{i}' for i in range(1, 9)]
+    # 4. Dynamic Correlation Matrix
+    all_numeric_cols = df_result.select_dtypes(include=[np.number]).columns.tolist()
+    candidate_cols = [col for col in all_numeric_cols if col not in ['Predicted_Class', 'Class', 'Time', 'Amount', 'Fraud_Probability']]
+    
+    pca_cols = [f'V{i}' for i in range(1, 9)]
+    pca_lower = [f'v{i}' for i in range(1, 9)]
+    if all(any(c.lower() == p for c in df_result.columns) for p in pca_lower):
+        feature_cols = []
+        for p in pca_lower:
+            match = [c for c in df_result.columns if c.lower() == p][0]
+            feature_cols.append(match)
+    else:
+        feature_cols = candidate_cols[:8]
+        
+    corr_cols = []
+    if 'Time' in df_result.columns:
+        corr_cols.append('Time')
+    if 'Amount' in df_result.columns:
+        corr_cols.append('Amount')
+    corr_cols.append('Fraud_Probability')
+    corr_cols.extend(feature_cols)
+    corr_cols = list(dict.fromkeys([c for c in corr_cols if c in df_result.columns]))
+    
     corr_matrix = df_result[corr_cols].corr().fillna(0).values
     correlation_data = {
         "columns": corr_cols,
@@ -171,7 +282,6 @@ async def predict_batch(file: UploadFile = File(...)):
     }
     
     # 5. Scatter Plot (Downsampled to avoid web browser crashes)
-    # Include all fraud transactions, and sample clean transactions up to 1000 total
     df_fraud = df_result[df_result['Predicted_Class'] == 1]
     df_clean = df_result[df_result['Predicted_Class'] == 0]
     
@@ -200,7 +310,8 @@ async def predict_batch(file: UploadFile = File(...)):
             "time": float(row['Time']),
             "amount": float(row['Amount']),
             "probability": round(float(row['Fraud_Probability']), 4),
-            "risk": "HIGH" if row['Fraud_Probability'] > 0.7 else "MEDIUM" if row['Fraud_Probability'] > 0.3 else "LOW"
+            "risk": "HIGH" if row['Fraud_Probability'] > 0.7 else "MEDIUM" if row['Fraud_Probability'] > 0.3 else "LOW",
+            "description": make_desc(row)
         })
         
     # All Predictions List (Limit to first 1000 for display performance)
@@ -211,17 +322,26 @@ async def predict_batch(file: UploadFile = File(...)):
             "amount": float(row['Amount']),
             "probability": round(float(row['Fraud_Probability']), 4),
             "class": int(row['Predicted_Class']),
-            "risk": "HIGH" if row['Fraud_Probability'] > 0.7 else "MEDIUM" if row['Fraud_Probability'] > 0.3 else "LOW"
+            "risk": "HIGH" if row['Fraud_Probability'] > 0.7 else "MEDIUM" if row['Fraud_Probability'] > 0.3 else "LOW",
+            "description": make_desc(row)
         })
         
-    # Include Class evaluation if present in uploaded data
-    has_labels = "Class" in df.columns
+    # Include Class evaluation if present in uploaded data (case-insensitive check)
+    label_candidates = ['class', 'label', 'is_fraud', 'fraud', 'actual_class']
+    label_col = None
+    for candidate in label_candidates:
+        matches = [col for col in df.columns if col.lower() == candidate.lower()]
+        if matches:
+            label_col = matches[0]
+            break
+            
+    has_labels = label_col is not None
     evaluation_summary = None
     if has_labels:
         from sklearn.metrics import classification_report, confusion_matrix
-        y_true = df['Class'].astype(int)
+        y_true = df[label_col].astype(int)
         y_pred = preds.astype(int)
-        cm = confusion_matrix(y_true, y_pred)
+        cm = confusion_matrix(y_true, y_pred, labels=[0, 1])
         report = classification_report(y_true, y_pred, output_dict=True)
         evaluation_summary = {
             "accuracy": float(report['accuracy']),
@@ -229,10 +349,10 @@ async def predict_batch(file: UploadFile = File(...)):
             "recall": float(report['1']['recall']) if '1' in report else 0.0,
             "f1": float(report['1']['f1-score']) if '1' in report else 0.0,
             "confusion_matrix": {
-                "tn": int(cm[0][0]) if len(cm) > 0 else 0,
-                "fp": int(cm[0][1]) if len(cm) > 0 else 0,
-                "fn": int(cm[1][0]) if len(cm) > 1 else 0,
-                "tp": int(cm[1][1]) if len(cm) > 1 else 0
+                "tn": int(cm[0][0]),
+                "fp": int(cm[0][1]),
+                "fn": int(cm[1][0]),
+                "tp": int(cm[1][1])
             }
         }
         
