@@ -447,14 +447,17 @@ def get_live_stream_transaction():
     pred = model.predict(arr)[0]
     prob = model.predict_proba(arr)[0][1]
     
+    # Convert row to numpy array to avoid KeyError when X_test is a pandas DataFrame
+    row_np = np.array(row)
+    
     # Reconstruct unscaled Time and Amount
-    time_unscaled = float(scaler_time.inverse_transform([[row[0]]])[0, 0])
-    amount_unscaled = float(scaler_amount.inverse_transform([[row[29]]])[0, 0])
+    time_unscaled = float(scaler_time.inverse_transform([[row_np[0]]])[0, 0])
+    amount_unscaled = float(scaler_amount.inverse_transform([[row_np[29]]])[0, 0])
     
     # We will simulate a slight noise in Time or Amount to make it feel like "live" traffic
     # Time will be represented as current simulated timestamp
     # Add random decimal noise to the PCA features to simulate minor unique transaction signatures
-    features_list = [float(v) for v in row]
+    features_list = [float(v) for v in row_np]
     
     # Replace scaled Time and Amount with their raw counterparts for client delivery
     # The client can pass them back to /predict or keep them as metadata
