@@ -178,54 +178,67 @@ export default function BatchAnalyzer() {
     if (!results || !results.charts || !results.charts.correlation_matrix) return null;
     const { columns, matrix } = results.charts.correlation_matrix;
     
+    const shortColName = (name) => {
+      if (name === 'Fraud_Probability') return 'Probability';
+      return name;
+    };
+
     return (
-      <div style={{ marginTop: '1rem', overflowX: 'auto' }}>
-        <table style={{ borderCollapse: 'collapse', margin: '0 auto', fontSize: '0.75rem' }}>
-          <thead>
-            <tr>
-              <th style={{ padding: '4px 8px', background: 'transparent' }}></th>
-              {columns.map(col => (
-                <th key={col} style={{ padding: '6px', fontWeight: 600, transform: 'rotate(-30deg)', height: '40px', whiteSpace: 'nowrap' }}>
-                  {col}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {columns.map((rowLabel, rowIndex) => (
-              <tr key={rowLabel}>
-                <td style={{ padding: '6px 12px', fontWeight: 600, textAlign: 'right' }}>{rowLabel}</td>
-                {matrix[rowIndex].map((val, colIndex) => {
-                  // Color scale: red for positive, blue for negative correlation
-                  const absVal = Math.abs(val);
-                  const color = val >= 0 
-                    ? `rgba(239, 68, 68, ${absVal * 0.85})` 
-                    : `rgba(59, 130, 246, ${absVal * 0.85})`;
-                  const textColor = absVal > 0.45 ? '#fff' : 'var(--text-primary)';
-                  
-                  return (
-                    <td 
-                      key={colIndex} 
-                      style={{ 
-                        backgroundColor: color, 
-                        color: textColor, 
-                        width: '36px', 
-                        height: '36px', 
-                        textAlign: 'center', 
-                        border: '1px solid rgba(255,255,255,0.04)',
-                        fontWeight: absVal > 0.6 ? 700 : 400
-                      }}
-                      title={`${rowLabel} vs ${columns[colIndex]}: ${val.toFixed(3)}`}
-                    >
-                      {val.toFixed(2)}
-                    </td>
-                  );
-                })}
-              </tr>
+      <table style={{ borderCollapse: 'collapse', margin: '0 auto', fontSize: '0.7rem', width: 'max-content' }}>
+        <thead>
+          <tr>
+            <th style={{ padding: '4px 8px', background: 'transparent' }}></th>
+            {columns.map(col => (
+              <th 
+                key={col} 
+                style={{ 
+                  padding: '6px 4px', 
+                  fontWeight: 600, 
+                  textAlign: 'center', 
+                  fontSize: '0.65rem',
+                  color: 'var(--text-secondary)'
+                }}
+              >
+                {shortColName(col)}
+              </th>
             ))}
-          </tbody>
-        </table>
-      </div>
+          </tr>
+        </thead>
+        <tbody>
+          {columns.map((rowLabel, rowIndex) => (
+            <tr key={rowLabel}>
+              <td style={{ padding: '4px 8px', fontWeight: 600, textAlign: 'right', fontSize: '0.65rem', whiteSpace: 'nowrap', color: 'var(--text-secondary)' }}>
+                {shortColName(rowLabel)}
+              </td>
+              {matrix[rowIndex].map((val, colIndex) => {
+                const absVal = Math.abs(val);
+                const color = val >= 0 
+                  ? `rgba(239, 68, 68, ${absVal * 0.85})` 
+                  : `rgba(59, 130, 246, ${absVal * 0.85})`;
+                const textColor = absVal > 0.45 ? '#fff' : 'var(--text-primary)';
+                
+                return (
+                  <td 
+                    key={colIndex} 
+                    style={{ 
+                      backgroundColor: color, 
+                      color: textColor, 
+                      width: '32px', 
+                      height: '32px', 
+                      textAlign: 'center', 
+                      border: '1px solid rgba(255,255,255,0.04)',
+                      fontWeight: absVal > 0.6 ? 700 : 400
+                    }}
+                    title={`${rowLabel} vs ${columns[colIndex]}: ${val.toFixed(3)}`}
+                  >
+                    {val.toFixed(2)}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     );
   };
 
@@ -462,7 +475,7 @@ export default function BatchAnalyzer() {
                 <div className="glass-card" style={{ height: '400px', display: 'flex', flexDirection: 'column' }}>
                   <h3 style={{ fontSize: '1rem', fontWeight: 600, marginBottom: '0.25rem' }}>Feature Correlation Heatmap</h3>
                   <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>Correlation of key parameters and features</span>
-                  <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <div style={{ flex: 1, width: '100%', overflowX: 'auto', overflowY: 'hidden', paddingBottom: '10px' }}>
                     {renderHeatmap()}
                   </div>
                 </div>
